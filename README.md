@@ -79,8 +79,6 @@ Discord turn on the message content intent, or it won't see messages.
 - [Running it safely](docs/running-safely.md): limiting what it learns, cleanup, privacy
 - [Development](docs/development.md): files, tests, maintenance scripts
 
-`main` is the stable branch. `experimental-development` has unreleased stuff and may break.
-
 ## License
 
 [MIT](LICENSE)

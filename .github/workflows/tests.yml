@@ -2,9 +2,9 @@ name: tests
 
 on:
   push:
-    branches: [main, experimental-development]
+    branches: [main]
   pull_request:
-    branches: [main, experimental-development]
+    branches: [main]
 
 permissions:
   contents: read
