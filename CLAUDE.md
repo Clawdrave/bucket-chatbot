@@ -25,36 +25,31 @@ python telegram_bot.py        # Telegram only
 python discord_bot.py         # Discord only (needs `pip install discord.py`)
 ```
 
-Run the full test suite after any change to `bucket/`:
+Run the full test suite after any change to `bucket/` (from the repository root;
+tests live in `tests/` and run as modules):
 
 ```bash
-python smoke_test.py && python memory_test.py && python shared_memory_test.py && \
-python polish_test.py && python chatter_test.py && python feedback_test.py && \
-python factoid_test.py && python privacy_test.py && \
-python voice_test.py && python recall_test.py && python lexical_test.py && \
-python repeat_test.py && python blocklist_test.py && python inventory_test.py && \
-python access_test.py
+for t in tests/*_test.py; do python -m "tests.$(basename "$t" .py)" || break; done
 ```
 
-`shared_memory_test.py` takes several minutes — it seeds a fresh corpus and
+`tests/shared_memory_test.py` takes several minutes — it seeds a fresh corpus and
 embeds every line through Ollama one call at a time. It isn't hung. Run it with
 `python -u` if you want to watch progress; piped output is block-buffered
 otherwise and prints nothing until it finishes.
 
-There is no test framework — each `*_test.py` is a standalone script that exits
+There is no test framework — each `tests/*_test.py` is a standalone script that exits
 non-zero on failure and prints a diagnostic summary. Run one directly to debug a
-specific area (e.g. `python voice_test.py` after touching `brain.py`). No
+specific area (e.g. `python -m tests.voice_test` after touching `brain.py`). No
 lint/format tooling is configured.
 
-One-off maintenance scripts (all support a dry-run default and `--apply` to
+Maintenance scripts in `tools/` (all support a dry-run default and `--apply` to
 commit, and back up the `.sqlite3` file before writing):
 
 ```bash
-python clean_corpus.py --apply       # strip pasted logs / generation-metadata dumps
-python rebuild_phrases.py --apply    # re-mine phrases + re-run fact extraction
-python prune_seed.py --apply         # remove the starter corpus once real data exists
-python rebuild_factoids.py --apply   # re-run factoid extraction only
-python scrub_legacy.py --apply       # purge blocked names from generation
+python -m tools.clean_corpus --apply      # strip pasted logs / generation-metadata dumps
+python -m tools.rebuild_phrases --apply   # re-mine phrases + re-run fact extraction
+python -m tools.prune_seed --apply        # remove the starter corpus once real data exists
+python -m tools.scrub_legacy --apply      # purge blocked names from generation
 ```
 
 ## Architecture
@@ -75,7 +70,7 @@ discord_bot.py  ─┴──> bucket.core.Bucket ──> bucket.learn.Learner �
 `bucket/core.py` (`Bucket` class) is the only entry point every surface talks to.
 It holds an `RLock` so `run_all.py` can drive Telegram (its own thread) and
 Discord (asyncio, via `asyncio.to_thread`) against the same instance safely —
-see `shared_memory_test.py` for the concurrency contract.
+see `tests/shared_memory_test.py` for the concurrency contract.
 
 ### Ingestion (`bucket/learn.py`, `bucket/db.py`)
 
@@ -96,7 +91,7 @@ represent message/fact content only.
 `Learner.ingest(..., reinforce=False)` stores the reply (so it's still
 searchable/recallable) but skips the chain, pairs, factoids, and inventory
 tables. This exists because self-reinforcement previously created runaway
-feedback loops — see `feedback_test.py`. If you add a new ingestion side-effect
+feedback loops — see `tests/feedback_test.py`. If you add a new ingestion side-effect
 to `learn.py`, gate it behind `reinforce` too.
 
 Trailing chat filler (`remember that`, `lol`, `bro`, etc.), markup litter
@@ -130,16 +125,16 @@ Enforced at **three** points, and all three are load-bearing:
 
 The reply guard is not redundant with the learning guard: older corpus rows may
 already contain a blocked name, and a present-day message can repeat one as
-content. Matching is therefore on the text itself. `scrub_legacy.py --apply`
+content. Matching is therefore on the text itself. `python -m tools.scrub_legacy --apply`
 cleans the backlog (it removes only name-bearing chain edges, phrases and
-factoids — it does not de-reinforce legacy lines). `blocklist_test.py` covers
+factoids — it does not de-reinforce legacy lines). `tests/blocklist_test.py` covers
 all three points.
 
 `DEFAULT_BLOCKED` ships empty on purpose: the handles that matter are a fact
 about one deployment's corpus, and hardcoding them would publish the exact list
 the feature exists to keep unpublished. Names come from `BUCKET_BLOCKED_NAMES`,
 unioned in at every use site. Don't reintroduce real handles here or in the
-tests — `blocklist_test.py` uses synthetic ones and sets the env var itself.
+tests — `tests/blocklist_test.py` uses synthetic ones and sets the env var itself.
 
 Matching is whole-token and case-insensitive — `pengu` blocks but `penguin`
 doesn't. Never make it substring-based; it would silently eat innocent words.
@@ -175,7 +170,7 @@ receives the last `BUCKET_NO_REPEAT_WINDOW` lines from the chat, Bucket's own
 replies included, via `Bucket.recently_said()`. Comparing against the current
 message alone was a real bug — Bucket said "so true queen" two turns after Elle
 did, and the guard passed it because the message it was actually replying to
-("i didnt") shared no words with it. `repeat_test.py` covers this, including
+("i didnt") shared no words with it. `tests/repeat_test.py` covers this, including
 that the suppression *expires*: reusing the group's catchphrases is what the
 `phrase` and `obsession` strategies exist for, so the window has to be short.
 
@@ -191,7 +186,7 @@ Strategies split into **composing** (`mashup`, `tangent`, `phrase`,
 `obsession` — return one retrieved/generated line). The composing strategies
 carry most of the selection weight deliberately: the target voice is "on-topic
 material recombined into the wrong shape, stated with total confidence," not
-random noise and not verbatim repetition. `voice_test.py` measures the
+random noise and not verbatim repetition. `tests/voice_test.py` measures the
 composed-vs-single ratio, parroting, and whether replies retain an anchor from
 the corpus material retrieved for the prompt. A prompt with no lexical/semantic
 recall is reported separately rather than misclassified as noise; treat a
@@ -207,7 +202,7 @@ There are two lexical paths. `db.fts_search()` uses SQLite's own FTS5/BM25 index
 with porter stemming; `db.search()` is the older hand-rolled sqrt-IDF scan over
 the `word_index`/`words` tables. `lexical_search()` picks between them on
 `BUCKET_FTS` and on whether this SQLite build actually has FTS5. FTS5 measured
-better — `lexical_test.py` puts mean precision@3 at 0.89 vs 0.67 — and the win
+better — `tests/lexical_test.py` puts mean precision@3 at 0.89 vs 0.67 — and the win
 is mostly *stemming*, not BM25: without it "does it rain a lot" scores zero
 against a corpus that talks about nothing else. Treat a drop below 0.89 as a
 regression. The IDF path is kept because FTS5 is a compile-time SQLite option
@@ -220,7 +215,7 @@ terms, so a whole sentence as a MATCH expression matches almost nothing —
 `*`/`^`/`-`/`:` as syntax) and OR-joins them. And it's an external-content table
 over `utterances`, so a plain `DELETE` from `utterances` leaves the index
 pointing at ids that no longer resolve: call `db.rebuild_fts()` after any direct
-delete (`clean_corpus.py`, `prune_seed.py`, `db.wipe()` all do). `FTS_VERSION` in
+delete (`tools/clean_corpus.py`, `tools/prune_seed.py`, `db.wipe()` all do). `FTS_VERSION` in
 `db.py` must be bumped whenever `FTS_SCHEMA` changes the tokenizer, since
 `CREATE TABLE IF NOT EXISTS` won't rebuild an existing index and the row counts
 still match. Facts have their *own* embedding index

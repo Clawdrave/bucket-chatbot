@@ -21,7 +21,7 @@ exercises the path every real deployment uses: names supplied through
 BUCKET_BLOCKED_NAMES. It has to be set before `bucket` is imported, since
 config reads the environment once at import time.
 
-    python blocklist_test.py
+    python -m tests.blocklist_test
 """
 
 import os

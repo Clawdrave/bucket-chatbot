@@ -10,8 +10,8 @@ Unpicking it touches five tables. Deleting the utterance rows alone would leave
 the seed's n-gram transitions behind, and Bucket would carry on generating seed
 phrasing out of the markov chain with no row to point at.
 
-    python prune_seed.py                   # show what would change
-    python prune_seed.py --apply           # do it (backs the database up first)
+    python -m tools.prune_seed                   # show what would change
+    python -m tools.prune_seed --apply           # do it (backs the database up first)
 """
 
 import shutil

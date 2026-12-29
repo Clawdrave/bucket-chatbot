@@ -15,7 +15,7 @@ This measures both against fixed queries with known-relevant answers, so the
 swap is decided on precision numbers rather than on BM25's reputation. Runs
 without a network or an embedding model: this is the *lexical* half only.
 
-    python lexical_test.py
+    python -m tests.lexical_test
 """
 
 import os

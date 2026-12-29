@@ -60,7 +60,7 @@ def load_seed(db, learner) -> bool:
     Set BUCKET_SEED=0 once a bot has real conversation in it — otherwise /wipe
     reintroduces the whole starter corpus, and generic filler like "keep talking,
     i'm writing it down" sits near everything in embedding space and gets picked
-    constantly. See prune_seed.py for removing it from an existing database.
+    constantly. See tools/prune_seed.py for removing it from an existing database.
     """
     from .config import config
 

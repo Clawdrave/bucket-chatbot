@@ -6,8 +6,8 @@ other line, and then recited verbatim — Bucket once answered with 200 words of
 Stable Diffusion metadata. New ones are rejected on the way in; this clears out
 anything already stored.
 
-    python clean_corpus.py            # show what would go
-    python clean_corpus.py --apply    # remove it (backs the database up first)
+    python -m tools.clean_corpus            # show what would go
+    python -m tools.clean_corpus --apply    # remove it (backs the database up first)
 """
 
 import shutil
@@ -71,7 +71,7 @@ def main() -> int:
     left = db.conn.execute("SELECT COUNT(*) n FROM utterances").fetchone()["n"]
     print(f"removed {len(ids)} lines; {left} remain")
     print("\nnote: their n-gram transitions stay in the chain. run")
-    print("  python rebuild_phrases.py --apply")
+    print("  python -m tools.rebuild_phrases --apply")
     print("if you want the markov table rebuilt from the cleaned corpus too.")
     db.close()
     return 0

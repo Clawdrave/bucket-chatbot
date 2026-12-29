@@ -14,8 +14,8 @@ author or chat metadata to filter on; matching is content-based.
 Going forward, learn.py refuses to learn from any line containing a blocked name
 and brain.py refuses to say one, so this only has to clean up the backlog.
 
-    python scrub_legacy.py            # show what would change
-    python scrub_legacy.py --apply    # do it (backs the database up first)
+    python -m tools.scrub_legacy            # show what would change
+    python -m tools.scrub_legacy --apply    # do it (backs the database up first)
 """
 
 import shutil

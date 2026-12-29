@@ -6,7 +6,7 @@ model starts inventing nouns and verbs, it has stopped re-voicing the line and
 started answering the user — which is how Bucket quietly turns into a generic
 assistant. This checks the guard that prevents that.
 
-    python polish_test.py
+    python -m tests.polish_test
 """
 
 import os
