@@ -37,8 +37,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for test in *_test.py; do
+          for test in tests/*_test.py; do
             echo "::group::$test"
-            python "$test"
+            python -m "tests.$(basename "$test" .py)"
             echo "::endgroup::"
           done

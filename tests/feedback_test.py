@@ -6,7 +6,7 @@ a line would make it likelier to say that line again — a loop with nothing
 damping it, which is how a piece of seed filler ended up as its catchphrase.
 Only humans repeating something should count.
 
-    python feedback_test.py
+    python -m tests.feedback_test
 """
 
 import os

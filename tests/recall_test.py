@@ -7,7 +7,7 @@ Two measured gaps this covers:
   * replies saw only the current message, so "what about him" retrieved the
     word "what"
 
-    python recall_test.py
+    python -m tests.recall_test
 """
 
 import os

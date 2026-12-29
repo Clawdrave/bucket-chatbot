@@ -6,8 +6,8 @@ going forward automatically; this recovers them from the existing corpus, and
 re-runs fact extraction so trailing filler ("...remember that") is stripped from
 objects and emphatic verbs ("does have") collapse to their plain form.
 
-    python rebuild_phrases.py            # show what it would find
-    python rebuild_phrases.py --apply    # write it (backs the database up first)
+    python -m tools.rebuild_phrases            # show what it would find
+    python -m tools.rebuild_phrases --apply    # write it (backs the database up first)
 """
 
 import shutil

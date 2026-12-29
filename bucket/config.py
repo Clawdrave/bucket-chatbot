@@ -110,7 +110,7 @@ class Config:
     # --- lexical recall ---
     # Use SQLite's own FTS5/BM25 index instead of the hand-rolled sqrt-IDF
     # scan over word_index/words. Set to 0 to fall back to the old path — kept
-    # switchable because retrieval quality is measured (recall_test.py), not
+    # switchable because retrieval quality is measured (tests/recall_test.py), not
     # assumed. Silently ignored if this SQLite build has no FTS5.
     FTS = _get("BUCKET_FTS", "1") not in ("0", "false", "no")
     # Recall half-life in days: a line twice this old scores a quarter as much.

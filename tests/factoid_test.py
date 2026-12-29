@@ -5,7 +5,7 @@ The original grammar only matched is/are/was/were/means/equals, so "Ana does
 have wet puh" was silently dropped and /literal ana came back empty. This checks
 the wider grammar catches real speech without turning every sentence into a fact.
 
-    python factoid_test.py
+    python -m tests.factoid_test
 """
 
 import os

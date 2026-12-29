@@ -5,7 +5,7 @@ Teaches Bucket a set of lines, then queries with paraphrases that share no
 content words with what it learned. Lexical search should miss; semantic
 should hit.
 
-    python memory_test.py
+    python -m tests.memory_test
 """
 
 import os

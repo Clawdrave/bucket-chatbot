@@ -6,8 +6,8 @@ stated with total confidence. Two failure modes sit either side of that — nois
 (nothing to do with what you said) and parroting (your own sentence handed back).
 This measures both, and prints samples so you can judge the middle.
 
-    python voice_test.py            # against your real corpus, read only
-    python voice_test.py --samples  # just show me conversations
+    python -m tests.voice_test            # against your real corpus, read only
+    python -m tests.voice_test --samples  # just show me conversations
 """
 
 import os
