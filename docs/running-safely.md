@@ -2,61 +2,47 @@
 
 # Running it safely
 
-## Turning the chaos down
+## Limiting what it learns
 
-It learns from message content by default, with no topic filter. Levers if you
-change your mind, none of which require touching code:
+By default it learns from every message, on any topic. You can change that without touching code:
 
-- `BUCKET_LEARN=0` — freeze the database. It still talks, it stops absorbing.
-- `/forget <thing>` — surgical removal of one subject.
-- `/literal <thing>` — see exactly what it believes before deciding.
-- `BUCKET_CHATTINESS=0` — only speaks when addressed.
-- `/wipe confirm` — start over.
+- `BUCKET_LEARN=0` stops it learning. It still talks.
+- `/forget <thing>` deletes what it knows about one thing.
+- `/literal <thing>` shows exactly what it has stored about something.
+- `BUCKET_CHATTINESS=0` makes it talk only when spoken to.
+- `/wipe confirm` deletes everything.
 
-Worth knowing before you put it in a group with people you don't know: it will
-repeat what it's taught, to everyone, indefinitely, and `/literal` is the only
-way to audit that. It's your bot on your token, so its output is yours — and
-Telegram's terms apply to it the same as to anything else you run there. Keep
-backups of `bucket.sqlite3` if a particular era of it is worth keeping; a wipe
-is not reversible.
+Keep in mind it will repeat what it's taught to anyone in the chat, for as long as it has it, and
+`/literal` is the only way to check what it has. You're responsible for what your bot says, and Telegram's
+and Discord's rules apply to it. Back up `bucket.sqlite3` if you want to keep it. A wipe can't be undone.
 
-## Keeping the corpus clean
+## Keeping junk out
 
-Pastes get learned like anything else and then recited verbatim — Bucket once
-replied with 200 words of Stable Diffusion parameters. Lines over
-`BUCKET_MAX_LEARN_WORDS` (55) are rejected, as is anything shaped like metadata
-(several of `seed`/`steps`/`cfg`/`sampler`/`model` plus numbers). Replies are
-capped at `BUCKET_MAX_REPLY_WORDS` (40) regardless.
+Pasted text gets learned like anything else, and then it comes back word for word. Bucket once replied with
+200 words of Stable Diffusion settings. Messages over `BUCKET_MAX_LEARN_WORDS` (55) aren't learned, and
+neither is anything that looks like generation settings (several of `seed`, `steps`, `cfg`, `sampler`,
+`model` with numbers). Replies are capped at `BUCKET_MAX_REPLY_WORDS` (40).
+
+To clean an existing database:
 
 ```bash
 python -m tools.clean_corpus --apply       # remove pastes already stored
-python -m tools.rebuild_phrases --apply    # rebuild the chain from what's left
+python -m tools.rebuild_phrases --apply    # rebuild phrases and facts from what's left
 ```
 
-## Privacy and public release
+## Privacy
 
-The runtime memory is content-only. The SQLite schema does not store account
-usernames, message authors, channel/chat IDs, inventory givers, or alias maps,
-and the bot has no attribution strategy or identity pages. The names of people
-typed into a message are still message content; set `BUCKET_BLOCKED_NAMES` and
-run `python -m tools.scrub_legacy --apply` if a deployment must suppress particular
-names from generation and display.
+The database only stores message content. There are no usernames, authors, chat or channel IDs, or records
+of who gave it what. Names people type in messages are still part of the message. If you need to stop
+certain names from ever being said or shown, list them in `BUCKET_BLOCKED_NAMES` and run
+`python -m tools.scrub_legacy --apply` to clean what's already stored.
 
-Adapters may transiently inspect platform IDs to ignore bot messages or enforce
-admin-only commands. Conversation keys used for short-term context and pacing
-are in memory only; they never reach SQLite or a network API. Embeddings remain
-enabled, but they represent message/fact content for semantic recall, not who
-provided it.
+The chat clients look at platform IDs only to skip bot messages and check admin commands. The short-term
+conversation state they keep is in memory only and is never saved or sent anywhere. Embeddings are made
+from message text only.
 
-Before publishing a folder archive, remove `.env`, `bucket.sqlite3*`, and other
-runtime artifacts. They are ignored by Git, but ignored files can still be
-included in a ZIP. A fresh clone starts with the privacy-first schema and no
-private corpus.
+## Sharing your copy
 
-## Public release checklist
-
-Before sharing a folder archive, confirm that it contains no `.env`,
-`.env.*.bak`, `bucket.sqlite3*`, `__pycache__`, or local settings. `.gitignore`
-keeps these out of commits, but Git does not stop them from entering a ZIP.
-The committed `.env.example` contains placeholders only; each deployment should
-create its own `.env` locally.
+`.env` and `bucket.sqlite3*` are in `.gitignore`, but that doesn't stop them ending up in a ZIP. Before you
+share a folder, make sure it has no `.env`, `.env.*.bak`, `bucket.sqlite3*`, `__pycache__` or local
+settings. `.env.example` only has placeholders. A fresh clone starts with an empty database.

@@ -9,27 +9,27 @@ bucket/
   config.py     settings from .env + environment
   db.py         SQLite storage (WAL)
   text.py       tokenizing, normalizing
-  learn.py      ingestion — shreds every message into the tables
+  learn.py      splits every message into the tables
   brain.py      response strategies + markov generation
   embed.py      semantic memory: embeddings + in-memory vector index
   llm.py        optional polish layer (Claude / Ollama)
   seed.py       small starter corpus so a fresh bot isn't mute
-  blocklist.py  names that must never be said (BUCKET_BLOCKED_NAMES)
-  auth.py       admin allowlist check, fails closed
+  blocklist.py  names it must never say (BUCKET_BLOCKED_NAMES)
+  auth.py       admin check (no admins listed means nobody is admin)
   lock.py       one Bucket per database (cross-process file lock)
-  core.py       everything wired together, thread-safe for multiple surfaces
+  core.py       everything wired together, safe to use from both chat clients at once
 console.py       local REPL
 telegram_bot.py  Telegram long-polling client (stdlib only)
 discord_bot.py   Discord gateway client (discord.py)
 run_all.py       both surfaces, one process, one shared memory
-tests/           standalone test scripts, one per behaviour
-tools/           maintenance scripts for an existing database
+tests/           test scripts
+tools/           scripts for cleaning up an existing database
 ```
 
 ## Tests
 
-There is no test framework: each test is a standalone script that exits non-zero on failure and
-prints what it checked. Run them from the repository root as modules:
+There's no test framework. Each test is a plain script that prints what it checked and exits with an
+error if something fails. Run them from the repository root:
 
 ```bash
 python -m tests.smoke_test          # engine end to end
@@ -49,29 +49,32 @@ python -m tests.inventory_test      # things handed to it, and handed back
 python -m tests.access_test         # admin commands fail closed
 ```
 
-All of them, the way CI runs them:
+To run all of them (this is what CI does):
 
 ```bash
 for t in tests/*_test.py; do python -m "tests.$(basename "$t" .py)" || break; done
 ```
 
-`smoke_test` feeds it a scripted conversation and asserts every table fills,
-factoid recall works, items get picked up, every response strategy fires, an
-obsession forms, and the polish layer degrades safely when disabled.
-`memory_test` checks paraphrase recall actually beats word matching.
-`shared_memory_test` proves a line taught on one surface is recallable from the
-other, and hammers one `Bucket` from two threads looking for races.
+What the main ones check:
 
-`memory_test` and `recall_test` need the embedding model (`ollama pull nomic-embed-text`) to show
-anything; without it they print the word-matching baseline and pass.
+- `smoke_test` runs a scripted conversation and checks that every table fills up, facts can be looked up,
+  items get picked up, every strategy gets used, an obsession forms, and replies still work with the
+  polish layer off.
+- `memory_test` checks that semantic search finds reworded questions that keyword search misses.
+- `shared_memory_test` checks that something learned on one chat can be found from the other, and runs one
+  Bucket from two threads at once to look for race conditions.
+
+`memory_test` and `recall_test` need the embedding model (`ollama pull nomic-embed-text`). Without it
+they only show keyword search results, and pass.
 
 ## Maintenance tools
 
-Each one is a dry run by default and backs the database up before it writes with `--apply`.
+Without `--apply` these only show what they would change. With `--apply` they back up the database
+first.
 
 | command | what it does |
 |---|---|
-| `python -m tools.clean_corpus --apply` | removes pasted logs and generation-parameter dumps already stored |
-| `python -m tools.rebuild_phrases --apply` | re-mines phrases and re-runs fact extraction over the whole corpus |
-| `python -m tools.prune_seed --apply` | removes the starter corpus once real conversation exists |
-| `python -m tools.scrub_legacy --apply` | purges names in `BUCKET_BLOCKED_NAMES` from everything that feeds generation |
+| `python -m tools.clean_corpus --apply` | removes pasted logs and generation settings that were already learned |
+| `python -m tools.rebuild_phrases --apply` | rebuilds phrases and facts from everything stored |
+| `python -m tools.prune_seed --apply` | removes the starter lines once it has learned from real chats |
+| `python -m tools.scrub_legacy --apply` | removes names listed in `BUCKET_BLOCKED_NAMES` from what it can say |

@@ -1,14 +1,5 @@
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.png"><img src="docs/images/banner-light.png" alt="Bucket: a chatbot that learns from your group chat, and only ever says what it was taught. A hand-drawn grinning bucket."></picture>
-</p>
-
-<p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="docs/how-it-works.md">How it works</a> ·
-  <a href="docs/setup.md">Setup</a> ·
-  <a href="docs/polish.md">Polish layer</a> ·
-  <a href="docs/running-safely.md">Running it safely</a> ·
-  <a href="docs/development.md">Development</a>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.png"><img src="docs/images/banner-light.png" alt="Bucket, a hand-drawn grinning bucket. A chatbot that learns from your group chat."></picture>
 </p>
 
 <p align="center">
@@ -17,57 +8,47 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-257de0" alt="MIT license"></a>
 </p>
 
-A modern rebuild of Bucket, the 2008 learning chatbot that got famous for being incoherent after /b/ found it
-and taught it garbage.
+A rebuild of Bucket, the 2008 chatbot that /b/ taught to say garbage.
 
-This keeps what made the original interesting — it genuinely learns from the
-message content it receives — and rebuilds the machinery so it holds up: SQLite
-instead of flat files, a real n-gram model, semantic recall via content-only
-embeddings, and an optional LLM layer that smooths delivery without ever
-inventing content. Account identity and message attribution are deliberately
-outside the memory model.
+Like the original, it learns from whatever people say in the chat and talks back using only that. It never
+generates a word nobody typed. It just cuts up and recombines what it has heard, usually badly. The rebuild
+adds SQLite storage, an n-gram model, optional semantic search, and an optional LLM pass that can fix grammar
+but isn't allowed to add words.
 
-Runs on Telegram and Discord at the same time, out of one shared memory.
+It runs on Telegram and Discord at the same time, sharing one memory.
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png"><img src="docs/images/chat-light.png" alt="Three exchanges. 'tell me about claude' gets 'claude has really improved lately, even tho Dario beats him' (collision). 'what do you think about god' gets 'god there is nothing in the bucket' (markov). 'i met dima, hes strange' gets 'all work and no play makes jack a dull boy' (obsession)."></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png"><img src="docs/images/chat-light.png" alt="'tell me about claude' gets 'claude has really improved lately, even tho Dario beats him' (collision). 'what do you think about god' gets 'god there is nothing in the bucket' (markov). 'i met dima, hes strange' gets 'all work and no play makes jack a dull boy' (obsession)."></picture>
 </p>
-<p align="center"><sub>Real replies, labelled with the strategy that made them. The first is from a live chat; the other two are from <code>tests/voice_test.py</code> on the starter corpus.</sub></p>
-
-## What makes it Bucket
-
-- **It never invents a word.** Every token it says was typed by a real person. All the design effort goes into
-  *choosing* and *recombining* what it already knows.
-- **On-topic material, wrong shape, total confidence.** Most of its strategies weld two things it knows together,
-  which is what made the original sound unhinged rather than broken.
-- **It doesn't parrot, repeat itself or trail off.** Replies that echo you, repeat the last few lines, or end on a
-  word that can't end a sentence are thrown out.
-- **One memory, two chats.** Something taught on Discord is usable on Telegram in the next breath.
-- **Content only.** No usernames, authors or chat IDs are ever stored, and names you list can be blocked from
-  ever being said.
+<p align="center"><sub>Real replies, tagged with the strategy that produced them. The first is from a live chat, the other two from <code>tests/voice_test.py</code>.</sub></p>
 
 ## How it works
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/flow-dark.png"><img src="docs/images/flow-light.png" alt="Messages from Telegram, Discord or the console go to the learner, which fills six tables; the brain picks a strategy; an optional polish step may only delete or reorder words."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/flow-dark.png"><img src="docs/images/flow-light.png" alt="Messages from Telegram, Discord or the console go to the learner, which writes them into six tables. The brain picks a strategy to build a reply. An optional polish step can delete or reorder words."></picture>
 
-Every message is shredded into SQLite tables on the way in. To reply, the brain tries its strategies in a
-weighted-random order until one produces something that passes its checks. Its own replies are stored so they can
-be recalled, but never learned from, which keeps it from talking itself into a loop.
+Every message gets split up into a few SQLite tables: the line itself, what it was a reply to, word
+transitions, simple "X is Y" facts, recurring phrases, and items people hand the bot. To reply, Bucket tries
+its strategies in a random order (weighted, see below) and uses the first reply that passes its filters: no
+repeating you back to yourself, no repeating the last few lines, no ending halfway through a sentence.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/weights-dark.png"><img src="docs/images/weights-light.png" alt="Bar chart of how often each strategy is tried first: mashup 17%, tangent 14%, phrase 12%, collision 10% (compose, 53% in all); pair 14%, factoid 10%, markov 10%, obsession 7%, echo 3%, inventory 3% (single source, 47%)."></picture>
+Its own replies are saved so you can look them up, but it never learns from them. Otherwise it ends up
+feeding on itself.
 
-The full tour, with every strategy, the phrase miner and how recall works, is in
-[How it works](docs/how-it-works.md).
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/weights-dark.png"><img src="docs/images/weights-light.png" alt="How often each strategy is tried first: mashup 17%, tangent 14%, phrase 12%, collision 10% (53% combine two things); pair 14%, factoid 10%, markov 10%, obsession 7%, echo 3%, inventory 3% (47% return one thing)."></picture>
 
-## Measured, not guessed
+About half the time it goes for a strategy that glues two things together, like two lines on the same topic
+or two unrelated facts. That's most of what made the original funny. More detail in
+[docs/how-it-works.md](docs/how-it-works.md).
 
-Past fixes were measured before and after, and the tests that measured them fail if a fix regresses.
+## Results
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/results-dark.png"><img src="docs/images/results-light.png" alt="Three before-and-after results. Replies ending mid-thought: 10% before, 0% after. Keyword recall precision at 3: 0.67 before, 0.89 after. Paraphrase recall in the top 3: 0 of 5 before, 4 of 5 after."></picture>
+A few fixes, measured before and after. The tests that measured them are in `tests/`.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/results-dark.png"><img src="docs/images/results-light.png" alt="Replies cut off mid-sentence: 10% before, 0% after. Keyword search precision at 3: 0.67 before, 0.89 after. Reworded questions found in the top 3: 0 of 5 before, 4 of 5 after."></picture>
 
 ## Quick start
 
-Needs Python 3.10+.
+Python 3.10 or newer.
 
 ```bash
 git clone https://github.com/Clawdrave/bucket-chatbot
@@ -76,33 +57,29 @@ python -m pip install -r requirements.txt
 python console.py
 ```
 
-`console.py` is a local REPL: talk to it, teach it, inspect it, no network involved. The engine, the Telegram
-client and the Ollama backends are pure standard library; `numpy` (semantic memory) and `discord.py` are only
-needed for the features that use them.
+`console.py` lets you talk to it locally with no bot account. The core only uses the standard library.
+`numpy` is for semantic search and `discord.py` is for Discord.
 
-To put it in a chat, copy `.env.example` to `.env`, add a bot token, and run one of:
+To run it in a chat, copy `.env.example` to `.env`, add your bot token, then:
 
 ```bash
-python telegram_bot.py   # Telegram only
-python discord_bot.py    # Discord only
+python telegram_bot.py   # Telegram
+python discord_bot.py    # Discord
 python run_all.py        # both, one shared memory
 ```
 
-[Setup](docs/setup.md) walks through creating the bots (two settings matter: Telegram privacy mode off, Discord
-message content intent on), the commands, and how often it butts in.
+See [docs/setup.md](docs/setup.md) for creating the bots. On Telegram turn privacy mode off, and on
+Discord turn on the message content intent, or it won't see messages.
 
 ## Docs
 
-| page | what's in it |
-|---|---|
-| [How it works](docs/how-it-works.md) | the strategies, why composing beats retrieving, phrases, and the memory system |
-| [Setup](docs/setup.md) | Telegram, Discord, both at once, commands, and tuning how much it talks |
-| [Polish layer](docs/polish.md) | the optional LLM pass, and the guard that stops it adding words |
-| [Running it safely](docs/running-safely.md) | turning the chaos down, keeping the corpus clean, privacy |
-| [Development](docs/development.md) | file layout, the test suite, and maintenance tools |
+- [How it works](docs/how-it-works.md): strategies, phrases, search
+- [Setup](docs/setup.md): Telegram, Discord, commands, how often it talks
+- [Polish layer](docs/polish.md): the optional LLM pass
+- [Running it safely](docs/running-safely.md): limiting what it learns, cleanup, privacy
+- [Development](docs/development.md): files, tests, maintenance scripts
 
-`main` is the public-release line. `experimental-development` is for unreleased features and is not a supported
-release target.
+`main` is the stable branch. `experimental-development` has unreleased stuff and may break.
 
 ## License
 

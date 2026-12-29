@@ -2,126 +2,122 @@
 
 # Setup
 
-Needs Python 3.10+. Install the pinned runtime dependencies with
-`python -m pip install -r requirements.txt`. The engine, both chat clients and the Ollama backends are
-pure standard library; `numpy` and `discord.py` are only needed for the features
-that use them.
+You need Python 3.10 or newer. Install the dependencies:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+The core, the Telegram client and the Ollama backends only use the standard library. `numpy` is for
+semantic search and `discord.py` is for Discord.
 
 ```bash
 python console.py
 ```
 
-A local REPL — talk to it, teach it, inspect it, no network involved. The best
-way to train it before putting it in front of people.
+This lets you talk to Bucket locally, with no bot account and no network. It's a good way to teach it some
+things before you add it to a chat.
 
-### Telegram
+## Telegram
 
-1. Message [@BotFather](https://t.me/BotFather), send `/newbot`, follow the prompts.
-2. Copy `.env.example` to `.env`, paste the token into `BUCKET_TELEGRAM_TOKEN`.
-3. **Send BotFather `/setprivacy` → Disable.** Without this Telegram only shows
-   the bot messages that name it, so it barely learns anything in groups.
+1. Message [@BotFather](https://t.me/BotFather), send `/newbot` and follow the steps.
+2. Copy `.env.example` to `.env` and put the token in `BUCKET_TELEGRAM_TOKEN`.
+3. Send BotFather `/setprivacy` and choose Disable. If you skip this, the bot only sees messages that
+   mention it, so it learns almost nothing in groups.
 4. Put your numeric Telegram user ID in `BUCKET_ADMIN_IDS`.
 
 ```bash
 python telegram_bot.py
 ```
 
-### Discord
+## Discord
 
 ```bash
 pip install discord.py
 ```
 
-1. [discord.com/developers/applications](https://discord.com/developers/applications) → New Application.
-2. Bot → Reset Token → paste into `BUCKET_DISCORD_TOKEN`.
-3. **Bot → Privileged Gateway Intents → enable MESSAGE CONTENT INTENT.** Without
-   it Discord delivers empty message bodies and Bucket learns nothing at all.
-4. OAuth2 → URL Generator → scope `bot`, permissions *Send Messages* +
-   *Read Message History* → open the URL to invite it.
-5. Put your Discord user ID in `BUCKET_DISCORD_ADMIN_IDS` (enable Developer Mode,
-   right-click yourself → Copy ID). It's a different namespace from Telegram's.
-
-If you enable the Anthropic polish backend, also run
-`python -m pip install -r requirements-optional.txt`.
+1. Go to [discord.com/developers/applications](https://discord.com/developers/applications) and create a
+   new application.
+2. Under Bot, reset the token and put it in `BUCKET_DISCORD_TOKEN`.
+3. Under Bot → Privileged Gateway Intents, turn on Message Content Intent. Without it Discord sends empty
+   messages and Bucket can't learn anything.
+4. Under OAuth2 → URL Generator, pick the `bot` scope with Send Messages and Read Message History, then open
+   the URL to invite it.
+5. Put your Discord user ID in `BUCKET_DISCORD_ADMIN_IDS`. To get it, turn on Developer Mode, right-click
+   yourself and choose Copy ID. It's not the same as your Telegram ID.
 
 ```bash
 python discord_bot.py
 ```
 
-### Both at once, one shared memory
+If you use the Anthropic polish backend, also run `python -m pip install -r requirements-optional.txt`.
+
+## Both at once
 
 ```bash
 python run_all.py
 ```
 
-**Use this rather than running the two scripts side by side.** Two processes
-pointed at the same database would each hold their own copy of the vector index
-in RAM, so neither could semantically recall anything the other learned until a
-restart — they'd agree on stored facts and disagree on what they can remember.
-`run_all.py` runs one `Bucket`, one index, both clients: something taught on
-Discord is usable on Telegram in the next breath. Access is serialized by a lock,
-verified under concurrent load by `tests/shared_memory_test.py`.
+Use this instead of running the two scripts separately. Each process keeps its own copy of the search index
+in memory, so two separate processes wouldn't find what the other one learned until a restart. `run_all.py`
+runs one Bucket for both, so something said on Discord can come up on Telegram right away.
+`tests/shared_memory_test.py` checks this, including both sides using it at once.
 
-### Only one Bucket at a time
+## One Bucket at a time
 
-Telegram permits exactly one poller per bot token. Start a second Bucket and
-Telegram terminates whichever asked last — both instances then spin forever on:
+Telegram only allows one connection per bot token. If you start a second Bucket, Telegram cuts one off and
+both get stuck on:
 
 ```
 [poll error] getUpdates -> HTTP 409: Conflict: terminated by other getUpdates request
 ```
 
-Startup now takes an OS lock on `<database>.lock`, so a second instance refuses
-to start and tells you which PID holds it. The lock is an advisory file lock, not
-a PID file, so it releases automatically if the process is killed — there is no
-stale lockfile to clean up. If a 409 still appears (something outside this
-project polling the same token), the poller says so once and waits rather than
-flooding the log.
+To prevent this, Bucket locks `<database>.lock` on startup. A second copy won't start and tells you the PID
+of the one that's running. The lock is released by the OS when the process exits, even if it crashes, so
+there's no leftover file to delete. If you still get a 409, something else is using the same token. Bucket
+logs it once and waits.
 
-To find a stray instance:
+To find a stray copy on Windows:
 
 ```powershell
 Get-CimInstance Win32_Process -Filter "Name like '%python%'" | Select-Object ProcessId, CommandLine
 Stop-Process -Id <pid>
 ```
 
-### Commands
+## Commands
 
-Telegram uses `/`, Discord uses `!`. Same everywhere otherwise.
+Telegram commands start with `/`, Discord commands with `!`.
 
-| command | who |
-|---|---|
-| `stats` | anyone — what it knows |
-| `who <thing>` | anyone — reverse lookup, e.g. `who is dead` |
-| `literal <thing>` | anyone — exactly what it believes about something, unmangled |
-| `recall <text>` | anyone — what its memory digs up for that, and how strongly |
-| `inventory` | anyone — what it's carrying |
-| `say <text>` | anyone — force a reply |
-| `forget <thing>` | admin |
-| `chattiness <0-1>` | admin — how often it butts in uninvited |
-| `wipe confirm` | admin — destroy everything |
-
-On Telegram the command menu is registered automatically at startup, so `/`
-autocompletes. Admin commands are published only into the admin's own private
-chat — everyone else's menu stays clean and nobody is tempted by `/wipe`. If the
-menu looks stale, that's Telegram's client cache; it refreshes on app restart.
-
-### How much it talks
-
-Addressed directly — by name, @mention, reply, or DM — it **always** answers, with
-no rate limiting. Uninvited, it follows a rhythm rather than a flat coin flip:
-
-| knob | default | what it does |
+| command | who | what it does |
 |---|---|---|
-| `BUCKET_CHATTINESS` | `0.18` | base chance of butting in per message |
-| `BUCKET_MIN_GAP` | `25`s | hard quiet period after speaking uninvited |
-| `BUCKET_FOLLOWUP_WINDOW` | `150`s | how long the "conversation is live" boost lasts |
-| `BUCKET_FOLLOWUP_BOOST` | `2.5` | chance multiplier inside that window |
+| `stats` | anyone | what it knows |
+| `who <thing>` | anyone | reverse lookup, e.g. `who is dead` |
+| `literal <thing>` | anyone | the facts it has about something, unchanged |
+| `recall <text>` | anyone | what search finds for that text, with scores |
+| `inventory` | anyone | what it's holding |
+| `say <text>` | anyone | make it reply |
+| `forget <thing>` | admin | delete what it knows about something |
+| `chattiness <0-1>` | admin | how often it talks without being asked |
+| `wipe confirm` | admin | delete everything |
 
-The gap and the boost matter more than the raw percentage. A flat probability
-makes it answer five messages in a row in a busy channel and then vanish for an
-hour; the floor stops the flooding and the boost keeps it in a conversation it
-already joined. Measured on a simulated busy group (a message every 8s):
+On Telegram the command menu is set up automatically at startup. Admin commands only show in the admin's
+own private chat. If the menu looks out of date, restart the Telegram app.
+
+## How often it talks
+
+If you talk to it directly (its name, an @mention, a reply or a DM) it always answers. Otherwise it decides
+randomly, using these settings:
+
+| setting | default | what it does |
+|---|---|---|
+| `BUCKET_CHATTINESS` | `0.18` | chance of replying to any message |
+| `BUCKET_MIN_GAP` | `25` s | minimum time between unprompted replies |
+| `BUCKET_FOLLOWUP_WINDOW` | `150` s | how long it's more likely to reply after it spoke |
+| `BUCKET_FOLLOWUP_BOOST` | `2.5` | how much more likely during that time |
+
+With only a flat chance, it would reply to five messages in a row in a busy chat and then go quiet for an
+hour. The gap stops the spam, and the boost keeps it in a conversation it's already part of. In a simulated
+busy chat (one message every 8 seconds):
 
 ```
 spoke 79 times out of 400  (19.8% of messages)
@@ -129,17 +125,17 @@ shortest gap between replies: 32s (floor is 25s)
 addressed directly, 5 times in a row: replied 5/5
 ```
 
-Rough feel: `0.05` wallflower, `0.18` sociable, `0.35` a lot, `0.6+` exhausting.
-`/chattiness 0.3` changes it live and **survives restarts** (stored in the
-database, overriding `.env`).
+Roughly: `0.05` is quiet, `0.18` is normal, `0.35` is a lot, `0.6` and up is annoying. `/chattiness 0.3`
+changes it right away, and the new value is saved in the database, so it overrides `.env` after a restart.
 
 ```bash
 python -m tests.chatter_test
 ```
 
-Teach it: `a rock is a small quiet friend`
-Hand it things: `alice gives bucket a rock`
-It recognizes directional role-play too: `bucket holds the rock` activates it,
-and `bucket gives alice the rock` removes it. When Bucket randomly says one of
-its established action phrases — `*puts down the rock*`, `*offers you the
-rock*`, or `*takes the rock*` — that item is removed from inventory.
+## Teaching it
+
+Facts: `a rock is a small quiet friend`
+
+Items: `alice gives bucket a rock`. It also understands `bucket holds the rock` (uses it) and
+`bucket gives alice the rock` (gives it away). If Bucket says one of its item actions on its own, like
+`*puts down the rock*`, `*offers you the rock*` or `*takes the rock*`, the item leaves its inventory.
