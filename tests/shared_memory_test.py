@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prove the two surfaces really share one memory, and survive concurrency.
 
-    python shared_memory_test.py
+    python -m tests.shared_memory_test
 """
 
 import os

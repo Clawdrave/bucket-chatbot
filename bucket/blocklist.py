@@ -33,7 +33,7 @@ import re
 # list of names the feature exists to keep unpublished.
 #
 # Populate it per-deployment via BUCKET_BLOCKED_NAMES in .env, which is unioned
-# in at every use site. Run scrub_legacy.py --apply after adding names to purge
+# in at every use site. Run `python -m tools.scrub_legacy --apply` after adding names to purge
 # them from the chain, phrases and factoids retroactively.
 #
 # Pick whole handles, not common words: matching is per-token, so blocking a

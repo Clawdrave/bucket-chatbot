@@ -11,7 +11,7 @@ The window is deliberately short. Reusing the group's catchphrases is what the
 phrase and obsession strategies are *for* — this only stops it happening twice
 inside one exchange, so the third check below asserts the suppression expires.
 
-    python repeat_test.py
+    python -m tests.repeat_test
 """
 
 import os

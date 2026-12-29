@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify that the release stores content without attribution metadata.
 
-    python privacy_test.py
+    python -m tests.privacy_test
 """
 
 import os

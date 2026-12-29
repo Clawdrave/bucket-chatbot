@@ -4,7 +4,7 @@
 Simulates a busy group and checks two things: it speaks noticeably more than the
 old flat 6%, and it never fires several uninvited replies back to back.
 
-    python chatter_test.py
+    python -m tests.chatter_test
 """
 
 import os

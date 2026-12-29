@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the engine end to end without Telegram or an LLM.
 
-    python smoke_test.py
+    python -m tests.smoke_test
 """
 
 import os

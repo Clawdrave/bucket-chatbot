@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check directional inventory events and stateful inventory replies.
 
-    python inventory_test.py
+    python -m tests.inventory_test
 """
 
 import os
