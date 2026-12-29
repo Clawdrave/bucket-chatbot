@@ -47,6 +47,7 @@ python -m tests.repeat_test         # it won't say back what was just said
 python -m tests.blocklist_test      # blocked names: learn, reply, display
 python -m tests.inventory_test      # things handed to it, and handed back
 python -m tests.access_test         # admin commands fail closed
+python -m tests.embedding_test      # vectors from a different model get rebuilt
 ```
 
 To run all of them (this is what CI does):
