@@ -20,9 +20,8 @@ The reply guard is not redundant with the learning guard. A name already in the
 corpus can be repeated by a present-day message, so matching is on the message
 *text* itself.
 
-Matching is whole-token and case-insensitive, on the same tokenization the rest
-of the engine uses, so "pengu" is blocked but "penguin" is not. Substring
-matching would silently eat innocent words.
+Matching is on whole names and case-insensitive, so "pengu" and "Pengu's" are
+blocked but "penguin" is not. Substring matching would silently eat innocent words.
 """
 
 import re
@@ -40,20 +39,46 @@ import re
 # pronoun or an ordinary noun makes much of the corpus unsayable.
 DEFAULT_BLOCKED = frozenset()
 
-# Same shape as text.tokenize's word notion, but keeps underscores and digits so
-# handles like `oldname_7` survive as one token.
-_TOKEN_RE = re.compile(r"[a-z0-9_']+")
+_APOSTROPHE = "['\u2019]"  # laptops type the first one, phones the second
+
+# Endings that leave it the same person's name: "dave's", "dave'll". Any other
+# letter after an apostrophe makes a different word, so that blocking "don"
+# doesn't block "don't".
+_ENDING = r"(?:s|d|ll|re|ve)\b"
 
 
-def tokens(text: str) -> list[str]:
-    return _TOKEN_RE.findall((text or "").lower())
+def _name_pattern(name: str) -> str:
+    """A regex for one name, including how it looks once Bucket has split it up.
+
+    Recombined lines are built from text.tokenize() words, which turns
+    "john.smith" into "john smith", so any punctuation that splits words has to
+    match any other.
+    """
+    parts = [part for part in re.split(r"[^\w'-]+", name) if part]
+    words = [re.escape(part).replace("'", _APOSTROPHE) for part in parts or [name]]
+    return r"[^\w'\u2019-]+".join(words)
 
 
 class Blocklist:
-    """A set of names, checked against text as whole tokens."""
+    """A set of names, checked against text as whole words.
+
+    Names can contain anything but spaces and commas, which separate them in
+    BUCKET_BLOCKED_NAMES: accents, other alphabets, hyphens, dots. A leading "@"
+    is ignored, since that's how people write handles.
+    """
 
     def __init__(self, names=DEFAULT_BLOCKED):
-        self.names = frozenset(n.strip().lower() for n in names if n and n.strip())
+        cleaned = (n.strip().lstrip("@").lower().replace("\u2019", "'") for n in names if n)
+        self.names = frozenset(n for n in cleaned if n)
+        # Longest first, so "anne-marie" wins over "anne" if both are listed.
+        options = "|".join(
+            _name_pattern(n) for n in sorted(self.names, key=lambda n: (-len(n), n))
+        )
+        self._pattern = re.compile(
+            rf"(?<!\w)(?<!\w{_APOSTROPHE})(?:{options})"
+            rf"(?!\w)(?!{_APOSTROPHE}(?!{_ENDING})\w)",
+            re.IGNORECASE,
+        )
 
     def __bool__(self) -> bool:
         # Explicit, so an empty blocklist isn't confused with "not configured".
@@ -63,7 +88,16 @@ class Blocklist:
         """Which blocked names appear in this text."""
         if not self.names:
             return set()
-        return self.names & set(tokens(text))
+        return {
+            match.group().lower().replace("\u2019", "'")
+            for match in self._pattern.finditer(text or "")
+        }
 
     def blocks(self, text: str) -> bool:
         return bool(self.hits(text))
+
+    def redact(self, text: str) -> str:
+        """The same text with every blocked name blanked out."""
+        if not self.names:
+            return text
+        return self._pattern.sub("[redacted]", text)

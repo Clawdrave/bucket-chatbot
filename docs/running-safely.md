@@ -16,6 +16,9 @@ Keep in mind it will repeat what it's taught to anyone in the chat, for as long 
 `/literal` is the only way to check what it has. You're responsible for what your bot says, and Telegram's
 and Discord's rules apply to it. Back up `bucket.sqlite3` if you want to keep it. A wipe can't be undone.
 
+Wiping also erases the old text from the database file itself. It doesn't touch backups, so if you've used
+the cleanup tools, delete `bucket.sqlite3.bak` too.
+
 ## Keeping junk out
 
 Pasted text gets learned like anything else, and then it comes back word for word. Bucket once replied with
@@ -35,7 +38,8 @@ python -m tools.rebuild_phrases --apply    # rebuild phrases and facts from what
 The database only stores message content. There are no usernames, authors, chat or channel IDs, or records
 of who gave it what. Names people type in messages are still part of the message. If you need to stop
 certain names from ever being said or shown, list them in `BUCKET_BLOCKED_NAMES` and run
-`python -m tools.scrub_legacy --apply` to clean what's already stored.
+`python -m tools.scrub_legacy --apply` to clean what's already stored. Blocking `dave` also covers `Dave's`
+and `@dave`, but not `davenport`. The stored messages keep the name. Commands show it as `[redacted]`.
 
 The chat clients look at platform IDs only to skip bot messages and check admin commands. The short-term
 conversation state they keep is in memory only and is never saved or sent anywhere. Embeddings are made

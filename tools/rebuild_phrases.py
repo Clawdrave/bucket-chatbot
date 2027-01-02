@@ -10,13 +10,12 @@ objects and emphatic verbs ("does have") collapse to their plain form.
     python -m tools.rebuild_phrases --apply    # write it (backs the database up first)
 """
 
-import shutil
 import sys
 from pathlib import Path
 
 from bucket.config import config
-from bucket.db import BucketDB
-from bucket.learn import Learner
+from bucket.db import BucketDB, backup_database
+from bucket.learn import BLOCKED, Learner
 
 
 def main() -> int:
@@ -27,8 +26,7 @@ def main() -> int:
         return 1
 
     if apply:
-        backup = path.with_suffix(path.suffix + ".bak")
-        shutil.copy2(path, backup)
+        backup = backup_database(path)
         print(f"backed up to {backup.name}\n")
 
     db = BucketDB(str(path))
@@ -36,8 +34,14 @@ def main() -> int:
 
     # The privacy-first schema keeps no provenance, so this maintenance pass
     # intentionally re-mines every stored content line, including old replies.
-    rows = db.conn.execute("SELECT text FROM utterances ORDER BY id").fetchall()
-    print(f"reading {len(rows)} stored lines\n")
+    stored = db.conn.execute("SELECT text FROM utterances ORDER BY id").fetchall()
+    # Lines naming someone blocked are kept in storage but never learned from.
+    # Learner.ingest() enforces that, and this goes around it.
+    rows = [row for row in stored if not BLOCKED.blocks(row["text"])]
+    print(f"reading {len(rows)} stored lines")
+    if len(rows) < len(stored):
+        print(f"skipping {len(stored) - len(rows)} that contain a blocked name")
+    print()
 
     if not apply:
         scratch = BucketDB(":memory:")
@@ -66,6 +70,9 @@ def main() -> int:
     # Re-extract facts so filler stripping and verb collapsing apply to old ones.
     before = db.conn.execute("SELECT COUNT(*) n FROM factoids").fetchone()["n"]
     db.conn.execute("DELETE FROM factoids")
+    # The new facts reuse the old ids, so the old vectors would describe the
+    # wrong facts. Bucket re-embeds them on its next start.
+    db.conn.execute("DELETE FROM fact_vectors")
     for row in rows:
         learner._learn_factoid(row["text"])
     after = db.conn.execute("SELECT COUNT(*) n FROM factoids").fetchone()["n"]

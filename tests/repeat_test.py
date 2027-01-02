@@ -25,6 +25,7 @@ os.environ.setdefault("BUCKET_SEED", "0")
 from bucket import Bucket  # noqa: E402
 from bucket.brain import Brain  # noqa: E402
 from bucket.config import config  # noqa: E402
+from bucket.db import BucketDB  # noqa: E402
 from bucket.text import DANGLING_ENDINGS  # noqa: E402
 
 
@@ -67,22 +68,36 @@ def main() -> int:
 
     chat = "dc:1"
     said = []
+    # The window counts lines from anyone, so the transcript has to hold both
+    # sides. Repeats further back than that are allowed by design.
+    window = config.NO_REPEAT_WINDOW
+    transcript = []
     for turn in ["die", "thats so wise", "so true queen", "i didnt", "hi", "what", "ok"]:
+        transcript.append(turn)
         reply = bot.handle(turn, chat=chat, is_private=True)
         if reply:
+            if reply.strip().lower() in [p.strip().lower() for p in transcript[-window:]]:
+                failures.append(f"repeated one of the last {window} lines: {reply!r}")
+            transcript.append(reply)
             said.append(reply)
             print(f"  elle: {turn!r}")
             print(f"       -> {reply!r}")
 
-    # Nothing Bucket says should equal the line it was replying to, or one of
-    # its own recent lines. Duplicates *far* apart are allowed by design.
-    window = config.NO_REPEAT_WINDOW
-    for i, line in enumerate(said):
-        clash = [p for p in said[max(0, i - window):i] if p.strip().lower() == line.strip().lower()]
-        if clash:
-            failures.append(f"repeated its own line within {window} turns: {line!r}")
-
     print(f"\n  {len(said)} replies, {len(set(s.lower() for s in said))} distinct")
+
+    # Even when it knows almost nothing, it finds the one line not just said.
+    tiny = BucketDB(os.path.join(tempfile.mkdtemp(), "tiny.sqlite3"))
+    just_said = ("red apples", "blue cars", "green hats", "loud dogs", "old boats", "cold soup")
+    for line in (*just_said, "purple mountains"):
+        tiny.add_utterance(line)
+    echoes = sum(
+        Brain(tiny).respond(just_said[0], avoid=just_said).text in just_said
+        for _ in range(100)
+    )
+    tiny.close()
+    print(f"  {echoes}/100 echoes with one unused line left")
+    if echoes:
+        failures.append(f"echoed a recent line {echoes}/100 times with an unused one available")
 
     # --- 3. suppression must expire ------------------------------------
     # If it were permanent, the phrase and obsession strategies would be dead:

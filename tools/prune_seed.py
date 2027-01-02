@@ -14,13 +14,12 @@ phrasing out of the markov chain with no row to point at.
     python -m tools.prune_seed --apply           # do it (backs the database up first)
 """
 
-import shutil
 import sqlite3
 import sys
 from pathlib import Path
 
 from bucket.config import config
-from bucket.db import SEP, BucketDB
+from bucket.db import SEP, BucketDB, backup_database
 from bucket.learn import Learner
 from bucket.seed import SEED_LINES
 from bucket.text import content_words, normalize, tokenize
@@ -50,13 +49,13 @@ def main() -> int:
         return 1
 
     if apply:
-        backup = path.with_suffix(path.suffix + ".bak")
-        shutil.copy2(path, backup)
+        backup = backup_database(path)
         print(f"backed up to {backup.name}\n")
 
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=10000")
+    conn.execute("PRAGMA secure_delete=ON")
 
     seed_norms = {normalize(line) for line in SEED_LINES}
     rows = [

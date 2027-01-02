@@ -12,7 +12,9 @@ use an opaque in-memory conversation key for pacing and short-term context, but
 that key never reaches SQLite.
 """
 
+import os
 import sqlite3
+import sys
 import time
 from pathlib import Path
 
@@ -135,6 +137,32 @@ FTS_SPECIAL = '"()*^:-+'
 SEP = "\x1f"  # context separator inside the chain table
 
 
+def backup_database(path: str | Path) -> Path:
+    """Write a complete copy of the database to `<path>.bak` and return it.
+
+    Copying the file is not enough. In WAL mode recent commits live in a separate
+    `-wal` file until a checkpoint, so a plain copy taken while Bucket is running
+    can be missing lines, or every table. SQLite's backup API reads through the
+    WAL. The copy is built under a temporary name and then moved into place, so a
+    failed run never destroys the previous backup.
+    """
+    path = Path(path)
+    backup = path.with_name(path.name + ".bak")
+    partial = path.with_name(path.name + ".partial.bak")
+    partial.unlink(missing_ok=True)
+
+    source = sqlite3.connect(path)
+    target = sqlite3.connect(partial)
+    try:
+        source.execute("PRAGMA busy_timeout=10000")
+        source.backup(target)
+    finally:
+        target.close()
+        source.close()
+    os.replace(partial, backup)
+    return backup
+
+
 class BucketDB:
     def __init__(self, path: str):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -144,12 +172,53 @@ class BucketDB:
         # second surface from erroring out instead of waiting its turn.
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA busy_timeout=5000")
+        # By default SQLite only marks deleted rows as free space, which leaves
+        # the text readable in the file. This overwrites it with zeros.
+        self.conn.execute("PRAGMA secure_delete=ON")
+        fresh = self.conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone() is None
         self.conn.executescript(SCHEMA)
         self._migrate_privacy()
         self._migrate_inventory()
         self._migrate_vectors()
         self.conn.commit()
         self.fts = self._init_fts() if config.FTS else False
+        self._scrub_old_deletions(fresh)
+
+    def _scrub_old_deletions(self, fresh: bool) -> None:
+        """Once per database, erase what was deleted before secure_delete was on.
+
+        That covers earlier wipes and the author and chat columns dropped by
+        _migrate_privacy(), including migrations done by an older release.
+        """
+        if self.get_meta("file_scrubbed") == "1":
+            return
+        if not fresh and not self.compact():
+            print(
+                "warning: could not compact the database, so text deleted in the "
+                "past may still be readable in the file. Will retry on next start.",
+                file=sys.stderr,
+            )
+            return
+        self.set_meta("file_scrubbed", "1")
+
+    def compact(self, attempts: int = 3) -> bool:
+        """Rewrite the file without its free space, and empty the WAL.
+
+        False if it couldn't, for example because the disk is full or something
+        else is using the database.
+        """
+        for attempt in range(attempts):
+            if attempt:
+                time.sleep(0.2)
+            try:
+                self.conn.commit()
+                self.conn.execute("VACUUM")
+                busy = self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+            except sqlite3.DatabaseError:
+                continue
+            if not busy:
+                return True
+        return False
 
     def _migrate_privacy(self) -> None:
         """Remove identity columns from databases created by older releases.
@@ -383,6 +452,12 @@ class BucketDB:
         return self.conn.execute(
             "SELECT * FROM utterances ORDER BY RANDOM() LIMIT 1"
         ).fetchone()
+
+    def random_utterances(self, limit: int) -> list[sqlite3.Row]:
+        """Up to `limit` different lines, in random order."""
+        return self.conn.execute(
+            "SELECT * FROM utterances ORDER BY RANDOM() LIMIT ?", (limit,)
+        ).fetchall()
 
     def most_repeated(self, minimum: int) -> sqlite3.Row | None:
         return self.conn.execute(
@@ -620,6 +695,9 @@ class BucketDB:
     def forget(self, subject: str) -> int:
         cur = self.conn.execute("DELETE FROM factoids WHERE subject = ?", (subject.lower(),))
         self.conn.commit()
+        # SQLite can give a deleted fact's id to the next one learned, which
+        # would then inherit this fact's vector.
+        self.prune_fact_vectors()
         return cur.rowcount
 
     # ------------------------------------------------------------------
@@ -815,7 +893,8 @@ class BucketDB:
             ).fetchone()["n"],
         }
 
-    def wipe(self) -> None:
+    def wipe(self) -> bool:
+        """Delete everything learned. False if the file couldn't be compacted."""
         for table in ("utterances", "pairs", "word_index", "words", "chain",
                       "factoids", "inventory", "vectors", "fact_vectors", "phrases"):
             self.conn.execute(f"DELETE FROM {table}")
@@ -824,6 +903,7 @@ class BucketDB:
         # DELETE on it is an error. Rebuilding against the now-empty table is
         # how you clear it.
         self.rebuild_fts()
+        return self.compact()
 
     def get_meta(self, key: str, default: str = "") -> str:
         row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()

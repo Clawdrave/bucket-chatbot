@@ -10,12 +10,11 @@ anything already stored.
     python -m tools.clean_corpus --apply    # remove it (backs the database up first)
 """
 
-import shutil
 import sys
 from pathlib import Path
 
 from bucket.config import config
-from bucket.db import BucketDB
+from bucket.db import BucketDB, backup_database
 from bucket.learn import is_machine_output
 from bucket.text import tokenize
 
@@ -49,8 +48,7 @@ def main() -> int:
         return 0
 
     db.close()
-    backup = path.with_suffix(path.suffix + ".bak")
-    shutil.copy2(path, backup)
+    backup = backup_database(path)
     print(f"\nbacked up to {backup.name}")
     db = BucketDB(str(path))
 
