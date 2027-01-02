@@ -101,11 +101,11 @@ class Brain:
         # than saying something unrelated, so reach for anything else first and
         # only fall back to the echo if the corpus has literally nothing.
         if fallback is not None:
-            # A few tries, because the corpus may literally contain the line
-            # that was just said and a single random draw can land on it again.
-            for _ in range(5):
-                escape = self._last_resort()
-                if escape and not BLOCKED.blocks(escape) and not self._repeats(escape, recent):
+            # Different lines, not repeated single draws: with only a few lines
+            # stored, independent draws can keep landing on the ones just said.
+            for row in self.db.random_utterances(50):
+                escape = row["text"]
+                if not BLOCKED.blocks(escape) and not self._repeats(escape, recent):
                     return Reply(escape, "desperation")
             phrase = self.db.random_phrase()
             if phrase and not BLOCKED.blocks(phrase) and not self._repeats(phrase, recent):

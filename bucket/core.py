@@ -78,6 +78,18 @@ class Bucket:
     def close(self) -> None:
         self.db.close()
 
+    # Surfaces keep their own state (Telegram's update offset) through these and
+    # never through `self.db`. Everyone shares one connection: an unlocked commit
+    # ends whatever transaction another surface is in the middle of, which loses
+    # that surface's message, and an unlocked read can come back garbled.
+    def get_meta(self, key: str, default: str = "") -> str:
+        with self._lock:
+            return self.db.get_meta(key, default)
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._lock:
+            self.db.set_meta(key, value)
+
     # ------------------------------------------------------------------
     # semantic memory
     # ------------------------------------------------------------------
@@ -331,6 +343,7 @@ class Bucket:
             uid = self.learner.ingest(text)
             if uid is not None:
                 self._remember(uid, text)
+                self._remember_facts()
 
     def speak(self, text: str, chat: str = "", context: str = "") -> str:
         """Generate a reply and remember that it was said."""
@@ -345,6 +358,10 @@ class Bucket:
                     reply.text, user_text=text, strategy=reply.strategy
                 )
             )
+            # The polish prompt includes the user's message, so the model can pick
+            # a name up from there even though the raw line has none.
+            if BLOCKED.blocks(out):
+                out = reply.text
             out = self._cap(out or reply.text)
 
             # Its own line joins the no-repeat window, so the next reply in this
@@ -383,10 +400,12 @@ class Bucket:
     # commands shared by every surface
     # ------------------------------------------------------------------
     def cmd_stats(self) -> str:
-        stats = self.db.stats()
+        with self._lock:
+            stats = self.db.stats()
         lines = [f"{key}: {value}" for key, value in stats.items()]
         lines.append(f"memory: {self.embedder.status()}")
-        lines.append(f"polish: {self.polisher.status()}")
+        # Includes words the model tried to add, which can be anyone's name.
+        lines.append(f"polish: {self.redact(self.polisher.status())}")
         lines.append(f"chattiness: {config.CHATTINESS}")
         lines.append(f"learning: {'on' if config.LEARN else 'off'}")
         return "\n".join(lines)
@@ -400,13 +419,7 @@ class Bucket:
         output as in a reply. Redacting rather than hiding the line keeps them
         useful for debugging: you can still see the line exists.
         """
-        hits = BLOCKED.hits(text)
-        if not hits:
-            return text
-        for name in hits:
-            text = re.sub(rf"(?<![\w']){re.escape(name)}(?![\w'])", "[redacted]",
-                          text, flags=re.IGNORECASE)
-        return text
+        return BLOCKED.redact(text)
 
     def cmd_literal(self, subject: str) -> str:
         """Show exactly what it believes about a subject, unmangled.
@@ -425,8 +438,9 @@ class Bucket:
         # a blocked name is unwanted even when the user typed it themselves.
         shown = self.redact(subject)
 
-        rows = self.db.factoids_for(subject)
-        seen = self.db.mentions(subject, limit=6)
+        with self._lock:
+            rows = self.db.factoids_for(subject)
+            seen = self.db.mentions(subject, limit=6)
 
         if not rows and not seen:
             return f"i don't know anything about {shown}"
@@ -435,9 +449,8 @@ class Bucket:
         if rows:
             lines.append(f"{shown}:")
             for row in rows[:20]:
-                lines.append(
-                    f"  {row['verb']} {row['object']}  (x{row['count']})"
-                )
+                fact = self.redact(f"{row['verb']} {row['object']}")
+                lines.append(f"  {fact}  (x{row['count']})")
             if len(rows) > 20:
                 lines.append(f"  ... and {len(rows) - 20} more")
         else:
@@ -457,16 +470,18 @@ class Bucket:
         if not predicate:
             return "who what"
 
-        rows = self.db.factoids_by_predicate(predicate)
+        with self._lock:
+            rows = self.db.factoids_by_predicate(predicate)
+        shown = self.redact(predicate)
         if not rows:
-            return f"nobody i know of {predicate}"
+            return f"nobody i know of {shown}"
 
         seen: dict[str, str] = {}
         for row in rows:
             seen.setdefault(row["subject"], f"{row['verb']} {row['object']}")
-        lines = [f"things that match '{predicate}':"]
+        lines = [f"things that match '{shown}':"]
         for subject, predicate_text in list(seen.items())[:12]:
-            lines.append(f"  {subject} {predicate_text[:60]}")
+            lines.append(f"  {self.redact(subject)} {self.redact(predicate_text)[:60]}")
         return "\n".join(lines)
 
     def cmd_forget(self, subject: str) -> str:
@@ -475,9 +490,14 @@ class Bucket:
             return "forget what"
         with self._lock:
             removed = self.db.forget(subject)
+            if removed and self.fact_index is not None:
+                self.fact_index.load(
+                    self.db.all_fact_vectors(self.embedder.dim, self.embedder.fingerprint)
+                )
+        shown = self.redact(subject)
         if not removed:
-            return f"i never knew anything about {subject}"
-        return f"forgot {removed} thing(s) about {subject}"
+            return f"i never knew anything about {shown}"
+        return f"forgot {removed} thing(s) about {shown}"
 
     def cmd_chattiness(self, argument: str) -> str:
         """Set how often it butts in, and remember it across restarts."""
@@ -492,7 +512,7 @@ class Bucket:
         try:
             value = float(argument)
         except ValueError:
-            return f"'{argument}' is not a number between 0 and 1"
+            return f"'{self.redact(argument)}' is not a number between 0 and 1"
 
         value = max(0.0, min(1.0, value))
         config.CHATTINESS = value
@@ -512,10 +532,11 @@ class Bucket:
         return f"chattiness set to {value}. {mood}."
 
     def cmd_inventory(self) -> str:
-        items = self.db.items()
+        with self._lock:
+            items = self.db.items()
         if not items:
             return "i'm not carrying anything"
-        return "i am carrying: " + ", ".join(items)
+        return self.redact("i am carrying: " + ", ".join(items))
 
     def cmd_recall(self, text: str) -> str:
         """Show what the memory actually retrieves for a query. Debugging aid."""
@@ -529,26 +550,41 @@ class Bucket:
             # lexical_search, not search: this command exists to show what recall
             # actually does, so it has to use the same path the replies use.
             lexical = self.db.lexical_search(text, 5)
+            found = {
+                label: [(self.db.get_utterance(uid), score) for uid, score in hits]
+                for label, hits in (("semantic", semantic), ("lexical", lexical))
+            }
 
-        for label, hits in (("semantic", semantic), ("lexical", lexical)):
+        for label, hits in found.items():
             lines.append(f"  {label}:")
             if not hits:
                 lines.append("    (nothing)")
                 continue
-            for uid, score in hits:
-                row = self.db.get_utterance(uid)
+            for row, score in hits:
                 if row:
                     lines.append(f"    {score:.3f}  {self.redact(row['text'])[:70]}")
         return "\n".join(lines)
 
     def cmd_wipe(self) -> str:
         with self._lock:
-            self.db.wipe()
+            erased = self.db.wipe()
             self.db.set_meta("seeded", "0")
             load_seed(self.db, self.learner)
             self._last_utterance.clear()
+            self._recent.clear()
+            self._said.clear()
+            # Both indexes, or the old vectors end up attached to whatever new
+            # lines and facts are given the same ids.
             if self.index is not None:
                 self.index.load([])
                 self.backfill(quiet=True)
+            if self.fact_index is not None:
+                self.fact_index.load([])
+                self.backfill_facts(quiet=True)
+        if not erased:
+            return (
+                "everything is gone. starting over. (the database file was busy, so "
+                "some old text may still be readable in it. run /wipe again.)"
+            )
         return "everything is gone. starting over."
 

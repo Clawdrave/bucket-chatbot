@@ -22,14 +22,31 @@ from bucket.lock import InstanceLock
 
 API = "https://api.telegram.org/bot{token}/{method}"
 
+# How many times to try sending a reply, and the longest wait Telegram can ask
+# for before the reply is dropped. By then the conversation has moved on.
+SEND_ATTEMPTS = 3
+MAX_RETRY_AFTER = 60.0
 
-def message_text(message: dict) -> str:
+
+def _from_user(origin: dict | None, user_id: int | None) -> bool:
+    """Did this user write the message a MessageOrigin points at?"""
+    sender = (origin or {}).get("sender_user") or {}
+    return user_id is not None and sender.get("id") == user_id
+
+
+def message_text(message: dict, bot_id: int | None = None) -> str:
     """Everything worth learning from a message, not just its `text` field.
 
     A group chat is mostly not plain text. Stickers carry an emoji, photos and
     GIFs carry captions, polls carry a question and options, and a quoted forward
     carries someone else's words. All of it was previously dropped.
+
+    `bot_id` is Bucket's own id. Its own words, quoted or forwarded back at it,
+    are left out: it must never learn from its own replies.
     """
+    if _from_user(message.get("forward_origin"), bot_id):
+        return ""
+
     parts = [message.get("text") or "", message.get("caption") or ""]
 
     sticker = message.get("sticker") or {}
@@ -43,7 +60,13 @@ def message_text(message: dict) -> str:
 
     # Text the sender quoted from an earlier message.
     quote = message.get("quote") or {}
-    if quote.get("text"):
+    replied = message.get("reply_to_message") or {}
+    external = message.get("external_reply") or {}
+    quotes_bot = bot_id is not None and (
+        (replied.get("from") or {}).get("id") == bot_id
+        or _from_user(external.get("origin"), bot_id)
+    )
+    if quote.get("text") and not quotes_bot:
         parts.append(quote["text"])
 
     return " ".join(part.strip() for part in parts if part and part.strip()).strip()
@@ -55,6 +78,21 @@ class TelegramError(RuntimeError):
 
 class TelegramConflict(TelegramError):
     """409 — another process is polling this same bot token."""
+
+
+class TelegramRateLimited(TelegramError):
+    """429 — Telegram says how many seconds to wait before trying again."""
+
+    def __init__(self, message: str, retry_after: float):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _retry_after(body: str) -> float:
+    try:
+        return float(json.loads(body)["parameters"]["retry_after"])
+    except (ValueError, KeyError, TypeError):
+        return 5.0
 
 
 class TelegramClient:
@@ -78,6 +116,10 @@ class TelegramClient:
             body = exc.read().decode("utf-8", "replace")
             if exc.code == 409:
                 raise TelegramConflict(body) from exc
+            if exc.code == 429:
+                raise TelegramRateLimited(
+                    f"{method} -> HTTP 429: {body}", _retry_after(body)
+                ) from exc
             raise TelegramError(f"{method} -> HTTP {exc.code}: {body}") from exc
 
         if not payload.get("ok"):
@@ -98,14 +140,24 @@ class TelegramClient:
     def send(self, chat_id: int, text: str, reply_to: int | None = None) -> None:
         # Telegram rejects messages over 4096 characters.
         for chunk in (text[i:i + 4000] for i in range(0, len(text), 4000)):
-            self.call(
-                "sendMessage",
+            self._send_chunk(
                 chat_id=chat_id,
                 text=chunk,
                 reply_to_message_id=reply_to,
                 allow_sending_without_reply=True,
             )
             reply_to = None
+
+    def _send_chunk(self, **params) -> None:
+        """Send one message, waiting out a rate limit if it's a short one."""
+        for attempt in range(1, SEND_ATTEMPTS + 1):
+            try:
+                self.call("sendMessage", **params)
+                return
+            except TelegramRateLimited as exc:
+                if attempt == SEND_ATTEMPTS or exc.retry_after > MAX_RETRY_AFTER:
+                    raise
+                time.sleep(exc.retry_after)
 
 
 # Telegram only shows commands a bot has registered via setMyCommands. Without
@@ -188,7 +240,7 @@ class BucketBot:
 
     # ------------------------------------------------------------------
     def run(self) -> None:
-        offset = int(self.bot.db.get_meta("telegram_offset", "0"))
+        offset = int(self.bot.get_meta("telegram_offset", "0"))
         backoff = 1.0
 
         self.register_ui()
@@ -237,7 +289,7 @@ class BucketBot:
                 continue
             except (TelegramError, urllib.error.URLError, TimeoutError, OSError) as exc:
                 print(f"[poll error] {exc}", file=sys.stderr)
-                time.sleep(backoff)
+                time.sleep(max(backoff, getattr(exc, "retry_after", 0.0)))
                 backoff = min(backoff * 2, 60.0)
                 continue
 
@@ -249,16 +301,24 @@ class BucketBot:
                     print(f"[handler error] {exc}", file=sys.stderr)
 
             if updates:
-                self.bot.db.set_meta("telegram_offset", str(offset))
+                self.bot.set_meta("telegram_offset", str(offset))
 
     # ------------------------------------------------------------------
     def handle_update(self, update: dict) -> None:
-        # An edit is a message it hasn't heard yet, so learn from it too.
-        message = update.get("message") or update.get("edited_message")
+        # An edit is text it hasn't heard yet, so learn it, but it isn't a new
+        # turn: no reply, and above all no commands. Same policy as Discord.
+        edited = update.get("edited_message")
+        if edited:
+            text = message_text(edited, self.bot_id)
+            if text and not text.startswith("/"):
+                self.bot.learn_only(text)
+            return
+
+        message = update.get("message")
         if not message:
             return
 
-        text = message_text(message)
+        text = message_text(message, self.bot_id)
         if not text.strip():
             return
 

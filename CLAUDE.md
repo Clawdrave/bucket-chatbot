@@ -70,7 +70,9 @@ discord_bot.py  ─┴──> bucket.core.Bucket ──> bucket.learn.Learner �
 `bucket/core.py` (`Bucket` class) is the only entry point every surface talks to.
 It holds an `RLock` so `run_all.py` can drive Telegram (its own thread) and
 Discord (asyncio, via `asyncio.to_thread`) against the same instance safely —
-see `tests/shared_memory_test.py` for the concurrency contract.
+see `tests/shared_memory_test.py` for the concurrency contract. Reads need the lock
+as much as writes do, since every thread shares one SQLite connection, so surfaces
+must never touch `bot.db` directly (use `Bucket.get_meta()`/`set_meta()`).
 
 ### Ingestion (`bucket/learn.py`, `bucket/db.py`)
 
@@ -92,7 +94,9 @@ represent message/fact content only.
 searchable/recallable) but skips the chain, pairs, factoids, and inventory
 tables. This exists because self-reinforcement previously created runaway
 feedback loops — see `tests/feedback_test.py`. If you add a new ingestion side-effect
-to `learn.py`, gate it behind `reinforce` too.
+to `learn.py`, gate it behind `reinforce` too. Surfaces have to hold up their end:
+`telegram_bot.message_text()` drops quotes and forwards of Bucket's own messages,
+which would otherwise come back in as a person's words.
 
 Trailing chat filler (`remember that`, `lol`, `bro`, etc.), markup litter
 (`>`, `\`, `**`, unmatched brackets), and emphatic verb forms (`does have` →
@@ -119,9 +123,13 @@ Enforced at **three** points, and all three are load-bearing:
 - **replying** (`Brain.respond`, `_safe_last_resort`) — a candidate naming
   someone is rejected outright, with no fallback to it, since names already in
   the corpus predate the learning guard
-- **display** (`Bucket.redact`) — `/literal` and `/recall` print corpus text
-  verbatim, so they redact; the queried subject is redacted too, or the command
-  echoes the name straight back
+- **display** (`Bucket.redact`) — every command that prints learned text or echoes
+  its argument redacts it, facts and inventory included, since a name can be
+  blocked after it was learned. A new command has to do the same
+
+Two side doors need the same check: `tools/rebuild_phrases.py` learns without going
+through `ingest()`, and the polish model can pick a name up from the user's message,
+so `Bucket.speak()` re-checks the polished line.
 
 The reply guard is not redundant with the learning guard: older corpus rows may
 already contain a blocked name, and a present-day message can repeat one as
@@ -136,8 +144,11 @@ the feature exists to keep unpublished. Names come from `BUCKET_BLOCKED_NAMES`,
 unioned in at every use site. Don't reintroduce real handles here or in the
 tests — `tests/blocklist_test.py` uses synthetic ones and sets the env var itself.
 
-Matching is whole-token and case-insensitive — `pengu` blocks but `penguin`
-doesn't. Never make it substring-based; it would silently eat innocent words.
+Matching is whole-word and case-insensitive — `pengu` and `pengu's` block but
+`penguin` doesn't. Never make it substring-based; it would silently eat innocent
+words. `blocks()` and `redact()` share one regex so they can't disagree. An earlier
+ASCII-only tokenizer silently never matched possessives, accents, other alphabets
+or hyphenated names; `tests/blocklist_test.py` lists the spellings to keep working.
 
 ### Privacy boundary (`bucket/db.py`)
 
@@ -146,6 +157,12 @@ migration rebuilds legacy tables without author, chat, giver, or alias columns,
 then drops the old alias table. New ingestion APIs accept content only. Names
 typed inside content remain content; use `BUCKET_BLOCKED_NAMES` when a
 deployment needs to suppress selected names from generation and display.
+
+Deleted text must also leave the file. `BucketDB` sets `PRAGMA secure_delete=ON`,
+and `wipe()` ends with `compact()` (VACUUM plus a WAL truncate). Any new raw
+`sqlite3.connect()` that deletes content needs the pragma too. Back up with
+`db.backup_database()`, never by copying the file: in WAL mode a copy taken while
+Bucket is running can be missing everything. `tests/storage_test.py` covers both.
 
 ### Reply selection (`bucket/brain.py`)
 
@@ -245,6 +262,8 @@ platform events into `Bucket.handle()`/`Bucket.speak()` calls and know nothing
 about the engine internals. Both use a namespaced `chat` key
 (`f"tg:{chat_id}"` / `f"dc:{channel_id}"`) so conversation state never
 collides across platforms; those keys are in-memory only and never persisted.
+Edited messages go to `Bucket.learn_only()` on both platforms: never a reply, and
+never a command, or editing an old message could run `/wipe confirm`.
 `bucket/lock.py` provides a cross-process advisory
 file lock (`<db>.lock`) — required because Telegram's `getUpdates` 409s if two
 processes poll the same bot token simultaneously; `run_all.py` and the

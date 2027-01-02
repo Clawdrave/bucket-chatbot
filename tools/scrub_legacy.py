@@ -18,13 +18,12 @@ and brain.py refuses to say one, so this only has to clean up the backlog.
     python -m tools.scrub_legacy --apply    # do it (backs the database up first)
 """
 
-import shutil
 import sys
 from pathlib import Path
 
 from bucket.blocklist import DEFAULT_BLOCKED, Blocklist
 from bucket.config import config
-from bucket.db import SEP, BucketDB
+from bucket.db import SEP, BucketDB, backup_database
 from bucket.learn import Learner
 
 BLOCKED = Blocklist(DEFAULT_BLOCKED | config.BLOCKED_NAMES)
@@ -80,8 +79,7 @@ def main() -> int:
         return 0
 
     db.close()
-    backup = path.with_suffix(path.suffix + ".bak")
-    shutil.copy2(path, backup)
+    backup = backup_database(path)
     print(f"\nbacked up to {backup.name}")
     db = BucketDB(str(path))
     learner = Learner(db)

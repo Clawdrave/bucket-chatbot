@@ -47,7 +47,9 @@ python -m tests.repeat_test         # it won't say back what was just said
 python -m tests.blocklist_test      # blocked names: learn, reply, display
 python -m tests.inventory_test      # things handed to it, and handed back
 python -m tests.access_test         # admin commands fail closed
-python -m tests.embedding_test      # vectors from a different model get rebuilt
+python -m tests.embedding_test      # vectors stay attached to the right model and facts
+python -m tests.storage_test        # deleted text leaves the file, backups are complete
+python -m tests.telegram_test       # edits, its own words, rate limits
 ```
 
 To run all of them (this is what CI does):
@@ -71,7 +73,7 @@ they only show keyword search results, and pass.
 ## Maintenance tools
 
 Without `--apply` these only show what they would change. With `--apply` they back up the database
-first.
+first, to `bucket.sqlite3.bak`. Restart Bucket afterwards if it was running.
 
 | command | what it does |
 |---|---|

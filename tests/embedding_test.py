@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Regression tests for embedding identity-aware vector reuse."""
+"""Regression tests for embedding identity-aware vector reuse, and for keeping
+vectors attached to the right facts when facts are deleted."""
 
+import hashlib
 import os
 import sqlite3
 import tempfile
 
 os.environ["BUCKET_EMBED_BACKEND"] = "none"
 os.environ["BUCKET_FTS"] = "0"
+os.environ["BUCKET_SEED"] = "0"
 
+from bucket import Bucket, config, core  # noqa: E402
 from bucket.db import BucketDB  # noqa: E402
 from bucket.embed import pack  # noqa: E402
 
@@ -95,7 +99,77 @@ def test_legacy_vectors_are_marked_for_rebuild() -> None:
         db.close()
 
 
+class FakeEmbedder:
+    """Deterministic stand-in for Ollama: each text gets its own direction."""
+
+    available = True
+    dim = 32
+    model = "fake"
+    fingerprint = "fake:v1"
+
+    def embed(self, text):
+        digest = hashlib.sha256(text.encode()).digest()
+        return [byte - 127.5 for byte in digest]
+
+    def embed_batch(self, texts):
+        return [self.embed(text) for text in texts]
+
+    def status(self):
+        return "fake"
+
+
+def new_bot() -> Bucket:
+    original, core.Embedder = core.Embedder, FakeEmbedder
+    try:
+        return Bucket(os.path.join(tempfile.mkdtemp(), "bucket.sqlite3"), quiet=True)
+    finally:
+        core.Embedder = original
+
+
+def assert_facts_match_their_vectors(bot: Bucket) -> None:
+    """Every fact is indexed exactly once, under its own text, and nothing else is."""
+    facts = bot.db.conn.execute("SELECT * FROM factoids").fetchall()
+    assert len(bot.fact_index) == len(facts), (len(bot.fact_index), len(facts))
+    for fact in facts:
+        text = f"{fact['subject']} {fact['verb']} {fact['object']}"
+        found, score = bot.fact_index.search(bot.embedder.embed(text), 1)[0]
+        assert found == fact["id"] and score > 0.999, (text, found, score)
+
+
+def test_wipe_clears_fact_vectors() -> None:
+    bot = new_bot()
+    try:
+        for i in range(6):
+            bot.learn_only(f"gadget{i} is a shiny thing")
+        assert_facts_match_their_vectors(bot)
+
+        config.SEED_ENABLED = True  # so the wipe brings back facts with reused ids
+        bot.cmd_wipe()
+        assert bot.db.stats()["factoids"] > 0
+        assert_facts_match_their_vectors(bot)
+        bot.learn_only("the ocean is very deep")
+        assert_facts_match_their_vectors(bot)
+    finally:
+        config.SEED_ENABLED = False
+        bot.close()
+
+
+def test_forget_clears_fact_vectors() -> None:
+    bot = new_bot()
+    try:
+        bot.learn_only("the kettle is loud")
+        bot.learn_only("the garage is haunted")
+        bot.cmd_forget("the garage")
+        assert_facts_match_their_vectors(bot)
+        bot.learn_only("the ocean is very deep")  # gets the forgotten fact's id
+        assert_facts_match_their_vectors(bot)
+    finally:
+        bot.close()
+
+
 if __name__ == "__main__":
     test_same_dimension_models_are_not_compatible()
     test_legacy_vectors_are_marked_for_rebuild()
+    test_wipe_clears_fact_vectors()
+    test_forget_clears_fact_vectors()
     print("embedding tests passed")
